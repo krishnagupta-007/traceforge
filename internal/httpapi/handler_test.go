@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -48,6 +49,7 @@ func (m *memoryRepo) ListTraces(_ context.Context, limit int) ([]model.Trace, er
 	}
 	out := make([]model.Trace, 0, len(byID))
 	for _, t := range byID { out = append(out, *t) }
+	sort.Slice(out, func(i, j int) bool { return out[i].StartTime.After(out[j].StartTime) })
 	if len(out) > limit { out = out[:limit] }
 	return out, nil
 }
@@ -64,6 +66,7 @@ func (m *memoryRepo) GetTrace(_ context.Context, id string) (model.Trace, error)
 		}
 	}
 	if t.SpanCount == 0 { return model.Trace{}, sql.ErrNoRows }
+	sort.Slice(t.Spans, func(i, j int) bool { return t.Spans[i].StartTime.Before(t.Spans[j].StartTime) })
 	return t, nil
 }
 
@@ -151,7 +154,11 @@ func TestDemoTraceCreatesThreeLinkedSpans(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &trace); err != nil { t.Fatal(err) }
 	if trace.SpanCount != 3 || len(trace.Spans) != 3 { t.Fatalf("want 3 spans, got %d", trace.SpanCount) }
 	if trace.ErrorCount != 1 { t.Fatalf("want 1 error, got %d", trace.ErrorCount) }
-	root := trace.Spans[0]
+	var root model.Span
+	for _, span := range trace.Spans {
+		if span.ParentSpanID == "" { root = span; break }
+	}
+	if root.SpanID == "" { t.Fatal("root span is missing") }
 	children := 0
 	for _, span := range trace.Spans {
 		if span.ParentSpanID == root.SpanID { children++ }
